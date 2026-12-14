@@ -128,9 +128,11 @@ The `.env.example` password is dummy-only and must not be used for a real enviro
 
 ## Azure publication
 
-Read [docs/AZURE_STAPPEN.md](docs/AZURE_STAPPEN.md) before provisioning paid Azure resources. The repository workflow `.github/workflows/publish-azure.yml` is a manual, `main`-only release: backend tests and the lockfile-based frontend lint/build must all pass before either image is pushed. It publishes immutable commit-SHA tags to ACR, updates the pre-created frontend and internal API Container Apps, checks active revisions, and makes a public GET to `/api/projects`. It does not create resources or secrets.
+Read [docs/AZURE_STAPPEN.md](docs/AZURE_STAPPEN.md) before provisioning paid Azure resources. Production hosting uses Azure Static Web Apps Standard for the Vite build and the existing Azure Container App for the API. Link the API Container App in the Static Web App's **APIs** settings; Static Web Apps then proxies `/api/*` on the same origin. The linked backend requires externally reachable Container Apps ingress, and the link restricts access to traffic forwarded by that Static Web App. Do not remove its `Azure Static Web Apps (Linked)` authentication provider.
 
-The Container Apps API should have internal ingress only; the public frontend's Nginx reverse proxy forwards API/Auth requests to the configured API hostname using HTTPS/SNI. Keep one API replica unless Data Protection keys are deliberately shared. A deployment may require users to sign in again.
+The manual `main`-only workflow `.github/workflows/publish-static-web-app.yml` runs backend tests and frontend lint/build, then deploys the built `dist` files. It requires the GitHub Actions secret `AZURE_STATIC_WEB_APPS_API_TOKEN`. The separate `.github/workflows/publish-azure.yml` publishes only the API image to ACR, updates the existing API Container App, verifies its revision, and checks `/api/projects` through the Static Web App. It uses GitHub OIDC and does not create resources or secrets. Both workflows require successful checks before deployment.
+
+The browser continues using relative `/api/...` URLs. The same-origin API link avoids CORS and preserves the existing Secure/HttpOnly/Strict cookie and in-memory CSRF-token flow. For local Compose, `Dockerfile.frontend` and Nginx still provide the same-origin proxy. Keep one API replica unless Data Protection keys are deliberately shared. A deployment may require users to sign in again.
 
 ## Assignment documentation and evidence
 

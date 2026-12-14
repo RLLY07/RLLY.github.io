@@ -1,4 +1,4 @@
-name: Test and publish portfolio
+name: Test and publish portfolio API
 
 on:
   workflow_dispatch:
@@ -52,19 +52,17 @@ jobs:
         working-directory: frontend/client
 
   publish:
-    name: Publish both Container Apps
+    name: Publish API Container App
     runs-on: ubuntu-latest
     needs: [backend-tests, frontend-build]
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       id-token: write
     env:
       ACR_NAME: ${{ vars.ACR_NAME }}
       RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-      FRONTEND_APP: ${{ vars.AZURE_FRONTEND_APP }}
       API_APP: ${{ vars.AZURE_API_APP }}
-      PUBLIC_BASE_URL: ${{ vars.AZURE_PUBLIC_BASE_URL }}
+      STATIC_WEB_APP_URL: ${{ vars.AZURE_STATIC_WEB_APP_URL }}
       IMAGE_TAG: ${{ github.sha }}
     steps:
       - name: Require main branch
@@ -84,13 +82,11 @@ jobs:
         run: |
           test -n "$ACR_NAME"
           test -n "$RESOURCE_GROUP"
-          test -n "$FRONTEND_APP"
           test -n "$API_APP"
-          test -n "$PUBLIC_BASE_URL"
+          test -n "$STATIC_WEB_APP_URL"
           registry="$(az acr show --name "$ACR_NAME" --query loginServer --output tsv)"
           echo "registry=$registry" >> "$GITHUB_OUTPUT"
           echo "api_image=$registry/portfolio-api:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
-          echo "frontend_image=$registry/portfolio-frontend:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
       - name: Sign in to ACR
         run: az acr login --name "$ACR_NAME"
       - uses: docker/setup-buildx-action@v3
@@ -101,30 +97,18 @@ jobs:
           file: Dockerfile.api
           push: true
           tags: ${{ steps.images.outputs.api_image }}
-      - name: Build and push frontend image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.frontend
-          push: true
-          tags: ${{ steps.images.outputs.frontend_image }}
       - name: Update existing Container Apps
         env:
           API_IMAGE: ${{ steps.images.outputs.api_image }}
-          FRONTEND_IMAGE: ${{ steps.images.outputs.frontend_image }}
         run: |
           az containerapp update --name "$API_APP" --resource-group "$RESOURCE_GROUP" --image "$API_IMAGE" --output none
-          az containerapp update --name "$FRONTEND_APP" --resource-group "$RESOURCE_GROUP" --image "$FRONTEND_IMAGE" --output none
       - name: Verify active revisions and public API
         env:
           API_IMAGE: ${{ steps.images.outputs.api_image }}
-          FRONTEND_IMAGE: ${{ steps.images.outputs.frontend_image }}
         run: |
           az containerapp revision list --name "$API_APP" --resource-group "$RESOURCE_GROUP" --output json |
             jq -e --arg image "$API_IMAGE" 'any(.[]; .properties.active and .properties.template.containers[0].image == $image)' >/dev/null
-          az containerapp revision list --name "$FRONTEND_APP" --resource-group "$RESOURCE_GROUP" --output json |
-            jq -e --arg image "$FRONTEND_IMAGE" 'any(.[]; .properties.active and .properties.template.containers[0].image == $image)' >/dev/null
-          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$PUBLIC_BASE_URL/api/projects")"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$STATIC_WEB_APP_URL/api/projects")"
           echo "GET /api/projects: HTTP $status"
           case "$status" in
             2*) ;;

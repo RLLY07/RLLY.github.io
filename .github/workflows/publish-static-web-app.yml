@@ -1,0 +1,50 @@
+name: Publish static web app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portfolio-static-web-app-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Test and publish frontend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require main branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Manual publication is allowed only from main."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore backend/Portfolio.sln
+      - run: dotnet test backend/Portfolio.sln --no-restore --logger "console;verbosity=normal"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/client/package-lock.json
+      - run: npm ci
+        working-directory: frontend/client
+      - run: npm run lint
+        working-directory: frontend/client
+      - run: npm run build
+        working-directory: frontend/client
+      - name: Deploy built static files
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: upload
+          app_location: frontend/client/dist
+          api_location: ""
+          output_location: ""
+          skip_app_build: true
+          production_branch: main
