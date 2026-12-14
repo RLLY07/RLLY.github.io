@@ -22,7 +22,7 @@ public class AuthTests
         var password = StrongPassword();
 
         // Act
-        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        var response = await PostWithCsrfAsync(client, "/api/auth/register", new
         {
             email,
             password,
@@ -50,11 +50,11 @@ public class AuthTests
         var email = $"duplicate-{Guid.NewGuid():N}@example.test";
         var password = StrongPassword();
         var payload = new { email, password };
-        var first = await client.PostAsJsonAsync("/api/auth/register", payload);
+        var first = await PostWithCsrfAsync(client, "/api/auth/register", payload);
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
 
         // Act
-        var duplicate = await client.PostAsJsonAsync("/api/auth/register", payload);
+        var duplicate = await PostWithCsrfAsync(client, "/api/auth/register", payload);
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, duplicate.StatusCode);
@@ -74,7 +74,7 @@ public class AuthTests
         var email = $"weak-{Guid.NewGuid():N}@example.test";
 
         // Act
-        var response = await client.PostAsJsonAsync("/api/auth/register", new { email, password });
+        var response = await PostWithCsrfAsync(client, "/api/auth/register", new { email, password });
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -91,7 +91,7 @@ public class AuthTests
         using var client = CreateClient(factory);
 
         // Act
-        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        var response = await PostWithCsrfAsync(client, "/api/auth/register", new
         {
             email = "not-an-email",
             password = StrongPassword()
@@ -99,6 +99,25 @@ public class AuthTests
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Registration_without_csrf_token_returns_400_without_creating_account()
+    {
+        using var factory = new ApiTestFactory();
+        using var client = CreateClient(factory);
+        var email = $"csrf-registration-{Guid.NewGuid():N}@example.test";
+
+        using var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            email,
+            password = StrongPassword()
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        Assert.Null(await userManager.FindByEmailAsync(email));
     }
 
     [Fact]
@@ -127,11 +146,11 @@ public class AuthTests
         using var client = CreateClient(factory);
         var email = $"login-{Guid.NewGuid():N}@example.test";
         var password = StrongPassword();
-        var register = await client.PostAsJsonAsync("/api/auth/register", new { email, password });
+        var register = await PostWithCsrfAsync(client, "/api/auth/register", new { email, password });
         Assert.Equal(HttpStatusCode.Created, register.StatusCode);
 
         // Act
-        var login = await client.PostAsJsonAsync("/api/auth/login", new { email, password });
+        var login = await PostWithCsrfAsync(client, "/api/auth/login", new { email, password });
 
         // Assert
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
@@ -168,10 +187,10 @@ public class AuthTests
         var email = $"failed-login-{Guid.NewGuid():N}@example.test";
         var password = StrongPassword();
         Assert.Equal(HttpStatusCode.Created,
-            (await client.PostAsJsonAsync("/api/auth/register", new { email, password })).StatusCode);
+            (await PostWithCsrfAsync(client, "/api/auth/register", new { email, password })).StatusCode);
 
         // Act
-        var login = await client.PostAsJsonAsync("/api/auth/login", new
+        var login = await PostWithCsrfAsync(client, "/api/auth/login", new
         {
             email,
             password = StrongPassword()
@@ -223,6 +242,33 @@ public class AuthTests
         Assert.Single((await identity.Client.GetFromJsonAsync<JsonElement[]>("/api/projects"))!);
     }
 
+    [Fact]
+    public async Task Current_user_reports_roles_and_logout_clears_the_cookie_session()
+    {
+        using var factory = new ApiTestFactory();
+        using var identity = new TestIdentity(factory);
+        await identity.RegisterAndLoginAsync();
+
+        using var currentResponse = await identity.Client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, currentResponse.StatusCode);
+        using var currentJson = JsonDocument.Parse(await currentResponse.Content.ReadAsStringAsync());
+        Assert.True(currentJson.RootElement.GetProperty("isAuthenticated").GetBoolean());
+        Assert.Equal(identity.Email, currentJson.RootElement.GetProperty("email").GetString());
+        Assert.Equal("Gast", currentJson.RootElement.GetProperty("roles")[0].GetString());
+
+        var csrfToken = await identity.GetCsrfTokenAsync();
+        using var logout = await identity.SendWriteAsync(
+            HttpMethod.Post,
+            "/api/auth/logout",
+            body: null,
+            csrfToken);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+
+        using var anonymousResponse = await identity.Client.GetAsync("/api/auth/me");
+        using var anonymousJson = JsonDocument.Parse(await anonymousResponse.Content.ReadAsStringAsync());
+        Assert.False(anonymousJson.RootElement.GetProperty("isAuthenticated").GetBoolean());
+    }
+
     private static HttpClient CreateClient(ApiTestFactory factory) =>
         factory.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -233,6 +279,20 @@ public class AuthTests
 
     private static string StrongPassword() =>
         $"{Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24))}aA1!";
+
+    private static async Task<HttpResponseMessage> PostWithCsrfAsync(
+        HttpClient client,
+        string path,
+        object body)
+    {
+        var csrfToken = await GetCsrfTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonContent.Create(body)
+        };
+        request.Headers.Add("X-CSRF-TOKEN", csrfToken);
+        return await client.SendAsync(request);
+    }
 
     private static async Task<string> GetCsrfTokenAsync(HttpClient client)
     {

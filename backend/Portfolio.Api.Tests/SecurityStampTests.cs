@@ -64,7 +64,7 @@ public class SecurityStampTests
 
         // Arrange: sign in again after promotion in a distinct cookie container.
         using var editorClient = CreateClient(factory);
-        var editorLogin = await editorClient.PostAsJsonAsync("/api/auth/login", new
+        var editorLogin = await PostWithCsrfAsync(editorClient, "/api/auth/login", new
         {
             email = guest.Email,
             password = guest.Password
@@ -91,7 +91,7 @@ public class SecurityStampTests
         // Assert: the old Editor cookie is rejected and a fresh Guest cannot write.
         Assert.Equal(HttpStatusCode.Unauthorized, staleEditorWrite.StatusCode);
         using var freshGuestClient = CreateClient(factory);
-        var guestLogin = await freshGuestClient.PostAsJsonAsync("/api/auth/login", new
+        var guestLogin = await PostWithCsrfAsync(freshGuestClient, "/api/auth/login", new
         {
             email = guest.Email,
             password = guest.Password
@@ -129,6 +129,20 @@ public class SecurityStampTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return json.RootElement.GetProperty("requestToken").GetString()!;
+    }
+
+    private static async Task<HttpResponseMessage> PostWithCsrfAsync(
+        HttpClient client,
+        string path,
+        object body)
+    {
+        var token = await GetCsrfTokenAsync(client);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonContent.Create(body)
+        };
+        request.Headers.Add("X-CSRF-TOKEN", token);
+        return await client.SendAsync(request);
     }
 
     private static async Task<HttpResponseMessage> SendWriteAsync(

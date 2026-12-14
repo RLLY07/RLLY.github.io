@@ -92,7 +92,7 @@ function Invoke-DemoRequest(
                 }
                 else {
                     $safeFields = @()
-                    foreach ($field in @("id", "titel", "message", "errors")) {
+                    foreach ($field in @("id", "titel", "message", "errors", "isAuthenticated", "roles")) {
                         if ($data.PSObject.Properties.Name -contains $field) {
                             $safeFields += "${field}:$($data.$field)"
                         }
@@ -128,25 +128,27 @@ function Get-DemoCsrfToken([string]$Role, [object]$Session) {
 }
 
 function Register-And-Login([string]$Role, [object]$Session) {
+    $registrationToken = Get-DemoCsrfToken $Role $Session
     $registration = Invoke-DemoRequest "Account registration" $Role "POST" "/api/auth/register" @{
         email = $emails[$Role]
         password = $passwords[$Role]
-    } $null $Session
+    } $registrationToken $Session
     if ($registration.Status -ne 201) {
         throw "Registration failed with HTTP $($registration.Status)."
     }
 
+    $loginToken = Get-DemoCsrfToken $Role $Session
     $login = Invoke-DemoRequest "Login" $Role "POST" "/api/auth/login" @{
         email = $emails[$Role]
         password = $passwords[$Role]
-    } $null $Session
+    } $loginToken $Session
     if ($login.Status -ne 200) {
         throw "Login failed with HTTP $($login.Status)."
     }
 }
 
 function Set-DemoRole([string]$Email, [string]$Role) {
-    & dotnet run --project $apiProject --launch-profile "Portfolio.Api" -- --role-email $Email --role-name $Role
+    & dotnet run --no-build --project $apiProject --launch-profile "Portfolio.Api" -- --role-email $Email --role-name $Role
     if ($LASTEXITCODE -ne 0) {
         throw "The local role command failed."
     }
@@ -177,20 +179,33 @@ try {
     Write-Host "Screenshot 1: openbare lijst en anonieme weigering"
     $result = Invoke-DemoRequest "1/7" "Anoniem" "GET" "/api/projects" $null $null $sessions.Gast
     Assert-DemoStatus $result 200
+    $anonymousToken = Get-DemoCsrfToken "Anoniem" $sessions.Gast
     $result = Invoke-DemoRequest "1/7" "Anoniem" "POST" "/api/projects" @{
         titel = "$marker anonymous"
         beschrijving = "Eigen AuthDemo-record."
         categorie = "AuthDemo"
         datum = "2026-11-23T12:00:00"
-    } $null $sessions.Gast
+    } $anonymousToken $sessions.Gast
     Assert-DemoStatus $result 401
     Wait-DemoScreenshot 1
 
     foreach ($role in @("Gast", "Editor", "Admin")) {
         Register-And-Login $role $sessions[$role]
     }
-    Set-DemoRole $emails.Editor "Editor"
-    Set-DemoRole $emails.Admin "Admin"
+    foreach ($role in @("Editor", "Admin")) {
+        Set-DemoRole $emails[$role] $role
+        $roleToken = Get-DemoCsrfToken $role $sessions[$role]
+        $roleLogin = Invoke-DemoRequest "Fresh login after role assignment" $role "POST" "/api/auth/login" @{
+            email = $emails[$role]
+            password = $passwords[$role]
+        } $roleToken $sessions[$role]
+        Assert-DemoStatus $roleLogin 200
+        $currentUser = Invoke-DemoRequest "Current session" $role "GET" "/api/auth/me" $null $null $sessions[$role]
+        Assert-DemoStatus $currentUser 200
+        if ($currentUser.Body.roles -notcontains $role) {
+            throw "The current session did not report the assigned $role role."
+        }
+    }
 
     Write-Host "Screenshot 2: Gast ziet GET maar kan niet schrijven"
     $guestToken = Get-DemoCsrfToken "Gast" $sessions.Gast
@@ -270,10 +285,11 @@ try {
         datum = "2026-11-23T12:00:00"
     } $guestToken $sessions.Gast
     Assert-DemoStatus $result 401
+    $preLoginToken = Get-DemoCsrfToken "Anoniem na rolpromotie" $sessions.Gast
     $result = Invoke-DemoRequest "Fresh login" "Editor" "POST" "/api/auth/login" @{
         email = $emails.Gast
         password = $passwords.Gast
-    } $null $sessions.Gast
+    } $preLoginToken $sessions.Gast
     Assert-DemoStatus $result 200
     $guestEditorToken = Get-DemoCsrfToken "Editor" $sessions.Gast
     $result = Invoke-DemoRequest "7/7" "Editor na verse login" "POST" "/api/projects" @{
@@ -293,10 +309,11 @@ try {
         datum = "2026-11-23T12:00:00"
     } $guestEditorToken $sessions.Gast
     Assert-DemoStatus $result 401
+    $preLoginToken = Get-DemoCsrfToken "Anoniem na rolintrekking" $sessions.Gast
     $result = Invoke-DemoRequest "Fresh login" "Gast" "POST" "/api/auth/login" @{
         email = $emails.Gast
         password = $passwords.Gast
-    } $null $sessions.Gast
+    } $preLoginToken $sessions.Gast
     Assert-DemoStatus $result 200
     $freshGuestToken = Get-DemoCsrfToken "Gast" $sessions.Gast
     $result = Invoke-DemoRequest "7/7" "Gast na verse login" "POST" "/api/projects" @{

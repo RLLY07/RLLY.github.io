@@ -1,0 +1,1 @@
+Validated 33 PNG images; all decode at 1440x900.

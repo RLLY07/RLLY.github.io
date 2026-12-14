@@ -1,9 +1,9 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Portfolio.Api.Data;
 using Portfolio.Api.DTOs.Auth;
-using Portfolio.Api.Services;
 
 namespace Portfolio.Api.Controllers;
 
@@ -21,7 +21,33 @@ public class AuthController(
         return Ok(new { requestToken = tokens.RequestToken });
     }
 
+    [HttpGet("me")]
+    public async Task<IActionResult> GetCurrentUser()
+    {
+        var user = await userManager.GetUserAsync(User);
+        if (user is null)
+        {
+            return Ok(new { isAuthenticated = false, email = (string?)null, roles = Array.Empty<string>() });
+        }
+
+        return Ok(new
+        {
+            isAuthenticated = true,
+            email = user.Email,
+            roles = await userManager.GetRolesAsync(user)
+        });
+    }
+
+    [HttpPost("logout")]
+    [Authorize]
+    public async Task<IActionResult> Logout()
+    {
+        await signInManager.SignOutAsync();
+        return NoContent();
+    }
+
     [HttpPost("register")]
+    [AllowAnonymous]
     public async Task<IActionResult> Register(
         RegisterRequestDto request,
         CancellationToken cancellationToken)
@@ -50,6 +76,7 @@ public class AuthController(
     }
 
     [HttpPost("login")]
+    [AllowAnonymous]
     public async Task<IActionResult> Login(LoginRequestDto request)
     {
         var result = await signInManager.PasswordSignInAsync(

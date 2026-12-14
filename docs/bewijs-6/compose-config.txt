@@ -1,0 +1,2 @@
+Command: docker compose -p portfolio-wpfw --env-file .env.example config --quiet
+Exit code: 0

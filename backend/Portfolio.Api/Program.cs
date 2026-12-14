@@ -1,15 +1,32 @@
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.HttpOverrides;
 using Portfolio.Api.Data;
 using Portfolio.Api.Services;
 using System.Security.Claims;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var forwardedHeaderNetworks = builder.Configuration
+    .GetSection("ForwardedHeaders:KnownNetworks")
+    .Get<string[]>() ?? [];
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor
+        | ForwardedHeaders.XForwardedProto
+        | ForwardedHeaders.XForwardedHost;
+    foreach (var network in forwardedHeaderNetworks)
+    {
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+    }
+
+    options.ForwardLimit = 1;
+});
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -107,16 +124,20 @@ if (roleEmail is not null || roleName is not null)
     return;
 }
 
+app.UseForwardedHeaders();
 app.UseSwagger();
 app.UseSwaggerUI();
-
 app.UseAuthentication();
 app.UseAuthorization();
 app.Use(async (context, next) =>
 {
     var method = context.Request.Method;
     var isUnsafeMethod = method is not ("GET" or "HEAD" or "OPTIONS" or "TRACE");
-    if (isUnsafeMethod && context.User.Identity?.IsAuthenticated == true)
+    var path = context.Request.Path;
+    var isAnonymousAuthMutation = HttpMethods.IsPost(method)
+        && (string.Equals(path.Value, "/api/auth/register", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path.Value, "/api/auth/login", StringComparison.OrdinalIgnoreCase));
+    if (isUnsafeMethod && (context.User.Identity?.IsAuthenticated == true || isAnonymousAuthMutation))
     {
         var antiforgery = context.RequestServices.GetRequiredService<IAntiforgery>();
         try
@@ -129,7 +150,8 @@ app.Use(async (context, next) =>
             await context.Response.WriteAsJsonAsync(new ProblemDetails
             {
                 Status = StatusCodes.Status400BadRequest,
-                Title = "A valid anti-forgery token is required."
+                Title = "A valid CSRF token is required.",
+                Detail = "Fetch a fresh token from /api/auth/csrf and send it in X-CSRF-TOKEN."
             });
             return;
         }
@@ -138,6 +160,7 @@ app.Use(async (context, next) =>
     await next();
 });
 
+app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapControllers();
 
 app.Run();

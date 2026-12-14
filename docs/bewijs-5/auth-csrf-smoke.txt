@@ -1,0 +1,1 @@
+{"csrfStatus":200,"hasRequestToken":true,"meStatus":200,"anonymous":true,"antiForgeryCookie":{"present":true,"httpOnly":true,"secure":true,"sameSite":"Strict"}}

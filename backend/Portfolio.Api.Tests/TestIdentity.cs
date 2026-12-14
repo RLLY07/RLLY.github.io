@@ -34,7 +34,7 @@ internal sealed class TestIdentity : IDisposable
 
     public async Task RegisterAndLoginAsync()
     {
-        var register = await Client.PostAsJsonAsync("/api/auth/register", new
+        var register = await PostWithCsrfAsync("/api/auth/register", new
         {
             email = Email,
             password = Password
@@ -48,7 +48,7 @@ internal sealed class TestIdentity : IDisposable
                 .SetRoleAsync(Email, Role);
         }
 
-        var login = await Client.PostAsJsonAsync("/api/auth/login", new
+        var login = await PostWithCsrfAsync("/api/auth/login", new
         {
             email = Email,
             password = Password
@@ -58,6 +58,17 @@ internal sealed class TestIdentity : IDisposable
             value.StartsWith("Portfolio.Auth=", StringComparison.Ordinal)
             && value.Contains("httponly", StringComparison.OrdinalIgnoreCase)
             && value.Contains("secure", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task<HttpResponseMessage> PostWithCsrfAsync(string path, object body)
+    {
+        var token = await GetCsrfTokenAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonContent.Create(body)
+        };
+        request.Headers.Add("X-CSRF-TOKEN", token);
+        return await Client.SendAsync(request);
     }
 
     public async Task<string> GetCsrfTokenAsync()

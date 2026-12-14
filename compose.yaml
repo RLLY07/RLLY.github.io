@@ -1,0 +1,76 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in your local .env file}
+    ports:
+      - "127.0.0.1:${DB_PUBLISHED_PORT:-14331}:1433"
+    volumes:
+      - portfolio-sql-data:/var/opt/mssql
+    networks:
+      - portfolio-internal
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -Q "SELECT 1" -b -o /dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    restart: unless-stopped
+
+  api:
+    image: portfolio-api:local
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ForwardedHeaders__KnownNetworks__0: "${PORTFOLIO_FRONTEND_IP:-172.31.240.10}/32"
+      ConnectionStrings__Portfolio: Server=db;Database=PortfolioDb;User Id=sa;Password=${DB_PASSWORD:?Set DB_PASSWORD in your local .env file};Encrypt=True;TrustServerCertificate=True
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - portfolio-internal
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+    restart: unless-stopped
+
+  frontend:
+    image: portfolio-frontend:local
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    environment:
+      API_UPSTREAM_SCHEME: http
+      API_UPSTREAM_HOST: api
+      API_UPSTREAM_PORT: "8080"
+      API_DNS_RESOLVER: 127.0.0.11
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      portfolio-internal:
+        ipv4_address: ${PORTFOLIO_FRONTEND_IP:-172.31.240.10}
+    restart: unless-stopped
+
+networks:
+  portfolio-internal:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${PORTFOLIO_NETWORK_SUBNET:-172.31.240.0/24}
+
+volumes:
+  portfolio-sql-data:

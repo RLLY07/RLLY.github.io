@@ -1,0 +1,11 @@
+{
+  "name": "portfolio-evidence-capture",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "capture": "node capture-portfolio.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.66.0"
+  }
+}

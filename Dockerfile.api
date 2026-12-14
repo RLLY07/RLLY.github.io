@@ -1,0 +1,27 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY backend/Portfolio.Api/Portfolio.Api.csproj ./Portfolio.Api/
+RUN dotnet restore ./Portfolio.Api/Portfolio.Api.csproj
+COPY backend/Portfolio.Api/ ./Portfolio.Api/
+RUN dotnet publish ./Portfolio.Api/Portfolio.Api.csproj \
+    --configuration Release \
+    --no-restore \
+    --output /app/publish \
+    -p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /home/app \
+    && chown 1654:0 /home/app
+COPY --from=build --chown=1654:0 /app/publish/ ./
+ENV ASPNETCORE_URLS=http://+:8080 \
+    ASPNETCORE_HTTP_PORTS=8080 \
+    HOME=/home/app
+USER 1654
+EXPOSE 8080
+HEALTHCHECK --interval=20s --timeout=3s --start-period=30s --retries=5 \
+  CMD curl --fail --silent http://127.0.0.1:8080/health || exit 1
+ENTRYPOINT ["dotnet", "Portfolio.Api.dll"]
